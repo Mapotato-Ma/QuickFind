@@ -1,0 +1,19 @@
+# 构建产物
+bin/
+obj/
+*.exe
+*.pdb
+
+# 本地测试输出
+selftest.log
+selftest-work/
+testdata/
+
+# 压缩包
+*.zip
+
+# 编辑器
+.vs/
+.idea/
+*.user
+*.suo
