@@ -8,6 +8,7 @@ use qf_core::{qf_log, Config};
 use qf_platform::InstanceLease;
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
@@ -53,7 +54,8 @@ impl SettingsDraft {
 }
 
 pub struct QuickFindApp {
-    pub(crate) _instance: InstanceLease,
+    pub(crate) _instance: Arc<InstanceLease>,
+    instance_rx: Receiver<()>,
     pub(crate) config: Config,
     pub(crate) engine: SearchEngine,
     pub(crate) index: FileIndex,
@@ -68,6 +70,9 @@ pub struct QuickFindApp {
     pub(crate) hotkey: Option<qf_platform::HotkeyHandle>,
     hotkey_tx: Sender<qf_platform::HotkeyEvent>,
     hotkey_rx: Receiver<qf_platform::HotkeyEvent>,
+    waker: Arc<dyn Fn() + Send + Sync>,
+    menu_rx: Receiver<String>,
+    tray_rx: Receiver<()>,
     pub(crate) mode: Mode,
     pub(crate) visible: bool,
     startup_hidden: bool,
@@ -93,6 +98,38 @@ pub struct QuickFindApp {
 impl QuickFindApp {
     pub fn new(cc: &eframe::CreationContext<'_>, opts: StartupOptions, instance: InstanceLease) -> Self {
         theme::install(&cc.egui_ctx);
+        // Background threads (hotkey, tray, second-instance watcher) push one
+        // unit into this channel. A single bridge thread turns it into an egui
+        // repaint request, waking winit's event loop from its wait state.
+        let (wake_tx, wake_rx) = mpsc::channel::<()>();
+        let waker_ctx = cc.egui_ctx.clone();
+        let _ = std::thread::Builder::new()
+            .name("QuickFind.UIWake".into())
+            .spawn(move || {
+                while wake_rx.recv().is_ok() {
+                    waker_ctx.request_repaint();
+                }
+            });
+        let waker: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            let _ = wake_tx.send(());
+        });
+        let instance = Arc::new(instance);
+        let (instance_tx, instance_rx) = mpsc::channel::<()>();
+        {
+            let instance_worker = instance.clone();
+            let wake_worker = waker.clone();
+            let _ = std::thread::Builder::new()
+                .name("QuickFind.InstanceWatch".into())
+                .spawn(move || loop {
+                    if !instance_worker.wait_for_signal() {
+                        break;
+                    }
+                    if instance_tx.send(()).is_err() {
+                        break;
+                    }
+                    wake_worker();
+                });
+        }
         let logo = load_logo(&cc.egui_ctx);
         let mut config = Config::load_with_defaults(qf_platform::default_search_roots());
 
@@ -108,7 +145,7 @@ impl QuickFindApp {
         }
 
         let (hotkey_tx, hotkey_rx) = mpsc::channel();
-        let mut hotkey = match qf_platform::spawn_hotkey(config.hotkey.clone(), hotkey_tx.clone()) {
+        let mut hotkey = match qf_platform::spawn_hotkey(config.hotkey.clone(), hotkey_tx.clone(), waker.clone()) {
             Ok(handle) => Some(handle),
             Err(error) => {
                 qf_log!("注册快捷键失败: {error}");
@@ -120,7 +157,7 @@ impl QuickFindApp {
                 if alt.eq_ignore_ascii_case(&config.hotkey) {
                     continue;
                 }
-                if let Ok(handle) = qf_platform::spawn_hotkey(alt.to_string(), hotkey_tx.clone()) {
+                if let Ok(handle) = qf_platform::spawn_hotkey(alt.to_string(), hotkey_tx.clone(), waker.clone()) {
                     qf_log!("原快捷键被占用，已改用 {alt}");
                     config.hotkey = alt.to_string();
                     config.save();
@@ -144,7 +181,9 @@ impl QuickFindApp {
         let (apps_tx, apps_rx) = mpsc::channel();
         spawn_app_scan(apps_tx);
 
-        let (tray, tray_error) = match build_tray() {
+        let (menu_tx, menu_rx) = mpsc::channel::<String>();
+        let (tray_tx, tray_rx) = mpsc::channel::<()>();
+        let (tray, tray_error) = match build_tray(waker.clone(), menu_tx, tray_tx) {
             Ok(icon) => (Some(icon), None),
             Err(error) => {
                 qf_log!("创建托盘图标失败: {error}");
@@ -156,6 +195,7 @@ impl QuickFindApp {
         let startup_hidden = !opts.settings && opts.startup && opts.query.is_none();
         let mut app = Self {
             _instance: instance,
+            instance_rx,
             config,
             engine,
             index,
@@ -170,6 +210,9 @@ impl QuickFindApp {
             hotkey,
             hotkey_tx,
             hotkey_rx,
+            waker,
+            menu_rx,
+            tray_rx,
             mode: initial_mode,
             visible: false,
             startup_hidden,
@@ -220,7 +263,7 @@ impl QuickFindApp {
             }
         }
 
-        if self._instance.should_show() {
+        if self.instance_rx.try_recv().is_ok() {
             if !self.visible || self.mode != Mode::Launcher {
                 self.enter_launcher(ctx);
             } else {
@@ -296,8 +339,8 @@ impl QuickFindApp {
                 self.refresh_results();
             }
         }
-        while let Ok(event) = MenuEvent::receiver().try_recv() {
-            match event.id.0.as_str() {
+        while let Ok(id) = self.menu_rx.try_recv() {
+            match id.as_str() {
                 "show" => self.enter_launcher(ctx),
                 "settings" => self.enter_settings(ctx),
                 "rebuild" => {
@@ -311,20 +354,13 @@ impl QuickFindApp {
                 _ => {}
             }
         }
-        while let Ok(event) = TrayIconEvent::receiver().try_recv() {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                if self.visible && self.mode == Mode::Launcher {
-                    self.hide_to_tray(ctx);
-                } else if !self.visible {
-                    self.enter_launcher(ctx);
-                } else {
-                    self.enter_launcher(ctx);
-                }
+        while self.tray_rx.try_recv().is_ok() {
+            if self.visible && self.mode == Mode::Launcher {
+                self.hide_to_tray(ctx);
+            } else if !self.visible {
+                self.enter_launcher(ctx);
+            } else {
+                self.enter_launcher(ctx);
             }
         }
         if self.config.show_welcome {
@@ -369,7 +405,11 @@ impl QuickFindApp {
     }
 
     pub fn hide_to_tray(&mut self, ctx: &Context) {
-        ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+        // Do NOT use ViewportCommand::Visible(false): eframe/winit stops calling
+        // update() for a hidden viewport, which also stops hotkey, tray and
+        // second-instance events from being handled. Park the still-live window
+        // far outside the desktop instead.
+        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(egui::pos2(-32000.0, -32000.0)));
         self.visible = false;
         self.draft = None;
         self.query.clear();
@@ -500,10 +540,10 @@ impl QuickFindApp {
         let hotkey_changed = !draft.hotkey.eq_ignore_ascii_case(&old_hotkey);
         if hotkey_changed {
             self.hotkey = None;
-            match qf_platform::spawn_hotkey(draft.hotkey.clone(), self.hotkey_tx.clone()) {
+            match qf_platform::spawn_hotkey(draft.hotkey.clone(), self.hotkey_tx.clone(), self.waker.clone()) {
                 Ok(handle) => self.hotkey = Some(handle),
                 Err(error) => {
-                    if let Ok(restored) = qf_platform::spawn_hotkey(old_hotkey.clone(), self.hotkey_tx.clone()) {
+                    if let Ok(restored) = qf_platform::spawn_hotkey(old_hotkey.clone(), self.hotkey_tx.clone(), self.waker.clone()) {
                         self.hotkey = Some(restored);
                     }
                     qf_platform::alert("无法保存设置", &error);
@@ -531,7 +571,7 @@ impl QuickFindApp {
             self.config = backup;
             if hotkey_changed {
                 self.hotkey = None;
-                if let Ok(restored) = qf_platform::spawn_hotkey(old_hotkey, self.hotkey_tx.clone()) {
+                if let Ok(restored) = qf_platform::spawn_hotkey(old_hotkey, self.hotkey_tx.clone(), self.waker.clone()) {
                     self.hotkey = Some(restored);
                 }
             }
@@ -663,7 +703,31 @@ fn load_logo(ctx: &Context) -> Option<TextureHandle> {
     Some(ctx.load_texture("quickfind-logo", color, TextureOptions::LINEAR))
 }
 
-fn build_tray() -> Result<TrayIcon, String> {
+fn build_tray(
+    waker: Arc<dyn Fn() + Send + Sync>,
+    menu_tx: Sender<String>,
+    tray_tx: Sender<()>,
+) -> Result<TrayIcon, String> {
+    // When a custom handler is installed, tray-icon/muda deliver events only
+    // to it (not to their polling receivers). Forward each event into our own
+    // channel and explicitly wake the UI, even while parked off-screen.
+    let wake_menu = waker.clone();
+    MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+        let _ = menu_tx.send(event.id.0.clone());
+        wake_menu();
+    }));
+    let wake_tray = waker;
+    TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+        if let TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            ..
+        } = event
+        {
+            let _ = tray_tx.send(());
+            wake_tray();
+        }
+    }));
     let menu = Menu::new();
     let show = MenuItem::with_id("show", "显示 QuickFind", true, None);
     let settings = MenuItem::with_id("settings", "设置…", true, None);

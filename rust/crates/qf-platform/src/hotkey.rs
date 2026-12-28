@@ -37,7 +37,11 @@ mod imp {
 
     const HOTKEY_ID: i32 = 0x5146;
 
-    pub fn spawn_hotkey(spec: String, events: Sender<HotkeyEvent>) -> Result<HotkeyHandle, String> {
+    pub fn spawn_hotkey(
+        spec: String,
+        events: Sender<HotkeyEvent>,
+        wake_ui: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<HotkeyHandle, String> {
         let (modifiers, vk) = parse_hotkey(&spec).ok_or_else(|| format!("无效的快捷键：{spec}"))?;
         let stop = Arc::new(AtomicBool::new(false));
         let stop_worker = stop.clone();
@@ -65,6 +69,7 @@ mod imp {
                     if found != 0 {
                         if msg.message == WM_HOTKEY && msg.wParam as i32 == HOTKEY_ID {
                             let _ = events.send(HotkeyEvent::Pressed);
+                            wake_ui();
                         }
                     } else {
                         thread::sleep(Duration::from_millis(18));
@@ -117,6 +122,10 @@ mod imp {
 pub use imp::spawn_hotkey;
 
 #[cfg(not(windows))]
-pub fn spawn_hotkey(_: String, _: Sender<HotkeyEvent>) -> Result<HotkeyHandle, String> {
+pub fn spawn_hotkey(
+    _: String,
+    _: Sender<HotkeyEvent>,
+    _: Arc<dyn Fn() + Send + Sync>,
+) -> Result<HotkeyHandle, String> {
     Err("QuickFind Rust currently supports Windows only.".into())
 }

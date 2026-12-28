@@ -39,7 +39,10 @@ fn main() -> eframe::Result<()> {
         .with_taskbar(false)
         .with_always_on_top()
         .with_active(true)
-        .with_visible(false)
+        // Keep the native viewport "visible" so winit keeps pumping update().
+        // It starts off-screen; QuickFindApp moves it to the cursor monitor when shown,
+        // and back off-screen when hidden to the tray.
+        .with_position([-32000.0, -32000.0])
         .with_icon(icon);
     let native_options = eframe::NativeOptions {
         viewport,

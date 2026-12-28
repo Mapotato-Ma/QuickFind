@@ -22,12 +22,13 @@ impl Drop for InstanceLease {
 }
 
 impl InstanceLease {
-    pub fn should_show(&self) -> bool {
+    /// Blocks until another process signals this instance to show its launcher.
+    pub fn wait_for_signal(&self) -> bool {
         #[cfg(windows)]
         unsafe {
-            use windows_sys::Win32::Foundation::{WAIT_OBJECT_0};
+            use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
             use windows_sys::Win32::System::Threading::{ResetEvent, WaitForSingleObject};
-            let hit = WaitForSingleObject(self.event, 0) == WAIT_OBJECT_0;
+            let hit = WaitForSingleObject(self.event, 0xFFFF_FFFF) == WAIT_OBJECT_0;
             if hit {
                 ResetEvent(self.event);
             }
@@ -37,6 +38,11 @@ impl InstanceLease {
         false
     }
 }
+
+// Win32 HANDLEs are kernel objects and safe to use from any thread; access to
+// the mutex/event pair is limited to acquiring once, waiting and CloseHandle.
+unsafe impl Send for InstanceLease {}
+unsafe impl Sync for InstanceLease {}
 
 #[cfg(windows)]
 pub fn acquire_instance() -> Result<InstanceLease, ()> {
