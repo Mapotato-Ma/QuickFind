@@ -90,9 +90,9 @@ pub struct QuickFindApp {
     tray: Option<TrayIcon>,
     #[allow(dead_code)]
     pub(crate) tray_error: Option<String>,
-    pub(crate) pending_clear_confirm: bool,
     pub(crate) pending_add_root: bool,
     pub(crate) pending_save: bool,
+    pub(crate) settings_error: Option<String>,
 }
 
 impl QuickFindApp {
@@ -228,9 +228,9 @@ impl QuickFindApp {
             quitting: false,
             tray,
             tray_error,
-            pending_clear_confirm: false,
             pending_add_root: false,
             pending_save: false,
+            settings_error: None,
         };
         // Fields were initialized with a placeholder because Config is moved
         // above; install real draft/config-derived state now.
@@ -271,18 +271,8 @@ impl QuickFindApp {
             }
         }
 
-        // Native modal dialogs are opened from the *next* frame, after egui has
-        // observed the pointer release. Opening them inside a click handler
-        // would swallow mouse-up and leave the egui pointer stuck down.
-        if self.pending_clear_confirm {
-            self.pending_clear_confirm = false;
-            let message = "确定要清除全部搜索历史吗？\n\n只会清空“最近使用”记录，不会删除应用、文件或搜索范围。";
-            if qf_platform::confirm("清除搜索历史", message) && self.clear_history() {
-                if let Some(draft) = self.draft.as_mut() {
-                    draft.history_cleared = true;
-                }
-            }
-        }
+        // The native folder picker is opened from the next frame, after egui has
+        // observed the pointer release, so it cannot leave the pointer stuck down.
         if self.pending_add_root {
             self.pending_add_root = false;
             if let Some(path) = qf_platform::pick_folder("选择要加入 QuickFind 文件搜索的文件夹") {
@@ -401,6 +391,7 @@ impl QuickFindApp {
     pub fn enter_settings(&mut self, ctx: &Context) {
         self.mode = Mode::Settings;
         self.draft = Some(SettingsDraft::from_config(&self.config));
+        self.settings_error = None;
         self.show_window(ctx, SETTINGS_W, SETTINGS_H, "QuickFind 设置");
     }
 
@@ -527,7 +518,7 @@ impl QuickFindApp {
         self.config.clear_recent();
         if let Err(error) = self.config.try_save() {
             self.config.recent = previous;
-            qf_platform::alert("QuickFind", &format!("清除搜索历史失败：{error}"));
+            self.settings_error = Some(format!("清除搜索历史失败：{error}"));
             return false;
         }
         qf_log!("已清除搜索历史");
@@ -536,6 +527,7 @@ impl QuickFindApp {
 
     pub fn save_settings(&mut self, ctx: &Context) {
         let Some(draft) = self.draft.clone() else { return };
+        self.settings_error = None;
         let old_hotkey = self.config.hotkey.clone();
         let hotkey_changed = !draft.hotkey.eq_ignore_ascii_case(&old_hotkey);
         if hotkey_changed {
@@ -546,7 +538,7 @@ impl QuickFindApp {
                     if let Ok(restored) = qf_platform::spawn_hotkey(old_hotkey.clone(), self.hotkey_tx.clone(), self.waker.clone()) {
                         self.hotkey = Some(restored);
                     }
-                    qf_platform::alert("无法保存设置", &error);
+                    self.settings_error = Some(format!("无法保存设置：{error}"));
                     return;
                 }
             }
@@ -575,7 +567,7 @@ impl QuickFindApp {
                     self.hotkey = Some(restored);
                 }
             }
-            qf_platform::alert("无法保存设置", &error);
+            self.settings_error = Some(format!("无法保存设置：{error}"));
             return;
         }
         if roots_changed {
@@ -594,10 +586,9 @@ impl QuickFindApp {
         let Some(entry) = self.results.get(index).cloned() else { return };
         match entry.kind {
             EntryKind::Calculator => {
-                self.hide_to_tray(ctx);
                 match self.copy_text(&entry.result_text) {
-                    Ok(()) => self.set_toast(&format!("已复制计算结果：{}", entry.result_text)),
-                    Err(error) => qf_platform::alert("复制失败", &format!("剪贴板操作失败：{error}")),
+                    Ok(()) => self.hide_to_tray(ctx),
+                    Err(error) => self.set_toast(&format!("复制失败：剪贴板不可用（{error}）")),
                 }
             }
             EntryKind::Command => self.execute_command(entry.command_id.as_str(), ctx),
@@ -639,7 +630,8 @@ impl QuickFindApp {
         };
         if let Err(error) = result {
             qf_log!("打开条目失败: {error}");
-            qf_platform::alert("无法打开", &format!("{}\n{error}", entry.name));
+            self.enter_launcher(ctx);
+            self.set_toast(&format!("无法打开 {}：{error}", entry.name));
         }
     }
 
@@ -713,7 +705,16 @@ fn build_tray(
     // channel and explicitly wake the UI, even while parked off-screen.
     let wake_menu = waker.clone();
     MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
-        let _ = menu_tx.send(event.id.0.clone());
+        let id = event.id.0.clone();
+        qf_log!("托盘菜单事件: {id}");
+        if id == "quit" {
+            // Exit directly in the tray handler: this does not depend on the
+            // viewport being on-screen or on another repaint being delivered.
+            // Config/index caches are persisted as soon as they change.
+            qf_log!("收到托盘退出命令，正在退出 QuickFind");
+            std::process::exit(0);
+        }
+        let _ = menu_tx.send(id);
         wake_menu();
     }));
     let wake_tray = waker;

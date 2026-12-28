@@ -136,50 +136,6 @@ pub fn local_hhmm() -> String {
 }
 
 #[cfg(windows)]
-fn message_box(text: &str, caption: &str, flags: u32) -> i32 {
-    use windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW;
-    let text_w = wide(text);
-    let caption_w = wide(caption);
-    unsafe {
-        MessageBoxW(
-            ptr::null_mut(),
-            text_w.as_ptr(),
-            caption_w.as_ptr(),
-            flags,
-        )
-    }
-}
-
-#[cfg(windows)]
-pub fn confirm(title: &str, text: &str) -> bool {
-    const MB_YESNO: u32 = 0x4;
-    const MB_ICONQUESTION: u32 = 0x20;
-    const MB_DEFBUTTON2: u32 = 0x100;
-    const MB_SETFOREGROUND: u32 = 0x10000;
-    const IDYES: i32 = 6;
-    message_box(
-        text,
-        title,
-        MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND,
-    ) == IDYES
-}
-
-#[cfg(windows)]
-pub fn alert(title: &str, text: &str) {
-    const MB_OK: u32 = 0;
-    const MB_ICONWARNING: u32 = 0x30;
-    const MB_SETFOREGROUND: u32 = 0x10000;
-    message_box(text, title, MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
-}
-
-#[cfg(not(windows))]
-pub fn confirm(_: &str, _: &str) -> bool {
-    false
-}
-#[cfg(not(windows))]
-pub fn alert(_: &str, _: &str) {}
-
-#[cfg(windows)]
 pub fn pick_folder(title: &str) -> Option<String> {
     use std::mem::zeroed;
     use windows_sys::Win32::System::Com::CoTaskMemFree;

@@ -374,12 +374,11 @@ impl QuickFindApp {
                         ui.label(RichText::new(status).font(theme::font(18.0, false)).color(color));
                         ui.add_space(13.0);
                         let clear_resp = button_widget(ui, "清除搜索历史", 143.0, 45.0, ButtonStyle::Danger, count > 0);
-                        if clear_resp.clicked() {
-                            self.pending_clear_confirm = true;
-                            ui.ctx().request_repaint();
+                        if clear_resp.clicked() && self.clear_history() {
+                            draft.history_cleared = true;
                         }
                         ui.add_space(12.0);
-                        hint(ui, "只会清空“最近使用”记录，不会删除应用、文件或搜索范围。");
+                        hint(ui, "点击后立即清空“最近使用”，不会删除应用、文件或搜索范围。");
                     });
                     // 文件搜索范围
                     settings_card(ui, |ui| {
@@ -458,8 +457,20 @@ impl QuickFindApp {
             let _ = old_roots;
         }
 
-        // Footer: status text + action buttons.
-        theme::text(&p, Pos2::new(card.left() + 42.0, card.bottom() - 47.0), Align2::LEFT_CENTER, "QuickFind Rust 0.1  ·  设置保存在本机", 15.0, TEXT_MUTED, false);
+        // Footer: inline status/error (never a native popup) + action buttons.
+        let footer_text = match &self.settings_error {
+            Some(error) => {
+                let short: String = error.chars().take(38).collect();
+                if error.chars().count() > 38 {
+                    format!("{short}…")
+                } else {
+                    short
+                }
+            }
+            None => "QuickFind Rust 0.1  ·  设置保存在本机".to_string(),
+        };
+        let footer_color = if self.settings_error.is_some() { DANGER } else { TEXT_MUTED };
+        theme::text(&p, Pos2::new(card.left() + 42.0, card.bottom() - 47.0), Align2::LEFT_CENTER, footer_text, 15.0, footer_color, false);
         let save_rect = Rect::from_min_size(Pos2::new(card.right() - 40.0 - 124.0, card.bottom() - 74.0), Vec2::new(124.0, 54.0));
         let cancel_rect = Rect::from_min_size(Pos2::new(save_rect.left() - 12.0 - 124.0, save_rect.top()), Vec2::new(124.0, 54.0));
         let save_resp = ui.interact(save_rect, ui.id().with("qf_save_settings"), Sense::click());
