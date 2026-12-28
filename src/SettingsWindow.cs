@@ -23,6 +23,8 @@ namespace QuickFind
         private readonly List<string> _roots;
         private readonly StackPanel _rootsPanel;
         private readonly TextBlock _indexStatus;
+        private readonly TextBlock _historyStatus;
+        private readonly Button _clearHistory;
         private readonly DispatcherTimer _refresh;
         private readonly TranslateTransform _slide;
         private bool _isClosing;
@@ -113,6 +115,19 @@ namespace QuickFind
             hotkeyPanel.Children.Add(Hint("快捷键全局生效。若被其他程序占用，QuickFind 会提示并保留原快捷键。"));
             content.Children.Add(T.Card(hotkeyPanel));
 
+            StackPanel historyPanel = new StackPanel();
+            historyPanel.Children.Add(SectionTitle("搜索历史"));
+            _historyStatus = T.Label("", 12, T.TextSecondary);
+            _historyStatus.Margin = T.Pad(0, 4, 0, 8);
+            historyPanel.Children.Add(_historyStatus);
+            Button clearHistory = T.CreateDangerButton("清除搜索历史", true);
+            clearHistory.HorizontalAlignment = HorizontalAlignment.Left;
+            clearHistory.Click += delegate { ClearHistory(); };
+            _clearHistory = clearHistory;
+            historyPanel.Children.Add(clearHistory);
+            historyPanel.Children.Add(Hint("只会清空“最近使用”记录，不会删除应用、文件或搜索范围。"));
+            content.Children.Add(T.Card(historyPanel));
+
             StackPanel rootsPanel = new StackPanel();
             rootsPanel.Children.Add(SectionTitle("文件搜索范围"));
             _rootsPanel = new StackPanel();
@@ -167,6 +182,7 @@ namespace QuickFind
             root.Children.Add(footer);
 
             RenderRoots();
+            UpdateHistoryStatus(false);
             UpdateIndexStatus();
 
             _refresh = new DispatcherTimer();
@@ -483,6 +499,62 @@ namespace QuickFind
             {
                 _indexStatus.Text = "索引为空，请添加搜索目录或点击重建。";
             }
+        }
+
+        private void UpdateHistoryStatus(bool justCleared)
+        {
+            int count = _app.RecentCount;
+            if (count > 0)
+            {
+                _historyStatus.Text = string.Format(CultureInfo.CurrentCulture, "最近使用记录：{0} 条", count);
+                _historyStatus.Foreground = T.TextSecondary;
+            }
+            else if (justCleared)
+            {
+                _historyStatus.Text = "搜索历史已清除";
+                _historyStatus.Foreground = T.Accent;
+            }
+            else
+            {
+                _historyStatus.Text = "暂无搜索历史";
+                _historyStatus.Foreground = T.TextSecondary;
+            }
+            _clearHistory.IsEnabled = count > 0;
+            _clearHistory.Opacity = count > 0 ? 1.0 : 0.42;
+            _clearHistory.Cursor = count > 0 ? Cursors.Hand : Cursors.Arrow;
+        }
+
+        private void ClearHistory()
+        {
+            if (_app.RecentCount == 0)
+            {
+                return;
+            }
+            MessageBoxResult answer = MessageBox.Show(
+                this,
+                "确定要清除全部搜索历史吗？" + Environment.NewLine + Environment.NewLine + "只会清空“最近使用”记录，不会删除应用、文件或搜索范围。",
+                "清除搜索历史",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question,
+                MessageBoxResult.No);
+            if (answer != MessageBoxResult.Yes)
+            {
+                return;
+            }
+
+            string error;
+            if (!_app.ClearSearchHistory(out error))
+            {
+                UpdateHistoryStatus(false);
+                MessageBox.Show(
+                    this,
+                    "清除搜索历史失败：" + (string.IsNullOrEmpty(error) ? "无法保存配置。" : error),
+                    "QuickFind",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return;
+            }
+            UpdateHistoryStatus(true);
         }
 
         private void Save()

@@ -180,6 +180,13 @@ namespace QuickFind
 
         public void Save()
         {
+            string ignored;
+            TrySave(out ignored);
+        }
+
+        public bool TrySave(out string error)
+        {
+            error = null;
             try
             {
                 Directory.CreateDirectory(DataDirectory);
@@ -211,10 +218,13 @@ namespace QuickFind
                 {
                     File.Move(temp, ConfigPath);
                 }
+                return true;
             }
             catch (Exception ex)
             {
+                error = ex.Message;
                 Log.Write("保存配置失败: " + ex.Message);
+                return false;
             }
         }
 
@@ -244,6 +254,13 @@ namespace QuickFind
             {
                 Recent.RemoveAt(Recent.Count - 1);
             }
+        }
+
+        public int ClearRecent()
+        {
+            int removed = Recent == null ? 0 : Recent.Count;
+            Recent = new List<RecentItem>();
+            return removed;
         }
     }
 

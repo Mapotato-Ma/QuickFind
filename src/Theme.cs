@@ -193,21 +193,53 @@ namespace QuickFind
 
         public static Button CreateButton(string text, bool primary, bool small)
         {
+            if (primary)
+            {
+                return CreateButtonCore(
+                    text,
+                    small,
+                    Color.FromRgb(0x6C, 0x9C, 0xFF),
+                    Color.FromRgb(0x7D, 0xAB, 0xFF),
+                    Color.FromRgb(0x55, 0x84, 0xE8),
+                    Brushes.White,
+                    Brush(0x00, 0, 0, 0));
+            }
+            return CreateButtonCore(
+                text,
+                small,
+                Color.FromRgb(0x1A, 0x1A, 0x21),
+                Color.FromRgb(0x2A, 0x2A, 0x34),
+                Color.FromRgb(0x20, 0x20, 0x28),
+                TextPrimary,
+                HairlineStrong);
+        }
+
+        public static Button CreateDangerButton(string text, bool small)
+        {
+            return CreateButtonCore(
+                text,
+                small,
+                Color.FromRgb(0x31, 0x21, 0x26),
+                Color.FromRgb(0x45, 0x2B, 0x32),
+                Color.FromRgb(0x24, 0x18, 0x1D),
+                Danger,
+                Brush(0x66, 0xE0, 0x6C, 0x6C));
+        }
+
+        private static Button CreateButtonCore(string text, bool small, Color normalColor, Color hoverColor, Color pressedColor, Brush foreground, Brush borderBrush)
+        {
             Button button = new Button();
             button.Content = text;
             button.FocusVisualStyle = null;
             button.MinWidth = small ? Px(64) : Px(88);
             button.Height = small ? Px(30) : Px(36);
 
-            Color normalColor = primary ? Color.FromRgb(0x6C, 0x9C, 0xFF) : Color.FromRgb(0x1A, 0x1A, 0x21);
-            Color hoverColor = primary ? Color.FromRgb(0x7D, 0xAB, 0xFF) : Color.FromRgb(0x2A, 0x2A, 0x34);
-            Color pressedColor = primary ? Color.FromRgb(0x55, 0x84, 0xE8) : Color.FromRgb(0x20, 0x20, 0x28);
             SolidColorBrush animatedBackground = new SolidColorBrush(normalColor);
 
             Style style = new Style(typeof(Button));
             style.Setters.Add(new Setter(Button.TemplateProperty, ButtonTemplate()));
-            style.Setters.Add(new Setter(Button.ForegroundProperty, primary ? Brushes.White : TextPrimary));
-            style.Setters.Add(new Setter(Button.BorderBrushProperty, primary ? Brush(0x00, 0, 0, 0) : HairlineStrong));
+            style.Setters.Add(new Setter(Button.ForegroundProperty, foreground));
+            style.Setters.Add(new Setter(Button.BorderBrushProperty, borderBrush));
             style.Setters.Add(new Setter(Button.BorderThicknessProperty, new Thickness(1)));
             style.Setters.Add(new Setter(Button.PaddingProperty, new Thickness(small ? Px(12) : Px(20), 0, small ? Px(12) : Px(20), 0)));
             style.Setters.Add(new Setter(Button.FontFamilyProperty, Ui));

@@ -34,6 +34,7 @@ namespace QuickFind
                 TestCalculator();
                 TestFileIndex();
                 TestAppCatalog();
+                TestRecentHistory();
             }
             catch (Exception ex)
             {
@@ -264,6 +265,60 @@ namespace QuickFind
             for (int i = 0; i < Math.Min(5, apps.Count); i++)
             {
                 WriteLine("  " + apps[i].Name + "  ->  " + apps[i].Path);
+            }
+        }
+
+        private static void TestRecentHistory()
+        {
+            WriteLine("");
+            WriteLine("[Search history]");
+            string root = Path.Combine(_workRoot, "recent");
+            string previousDir = Environment.GetEnvironmentVariable("QUICKFIND_DATA_DIR");
+            try
+            {
+                if (Directory.Exists(root))
+                {
+                    Directory.Delete(root, true);
+                }
+                Directory.CreateDirectory(root);
+                Environment.SetEnvironmentVariable("QUICKFIND_DATA_DIR", root);
+
+                Config config = new Config();
+                config.AddRecent(@"C:\demo\one.txt", "one.txt", EntryKind.File, 8);
+                config.AddRecent(@"C:\demo\two", "two", EntryKind.Folder, 8);
+                config.AddRecent(@"C:\demo\one.txt", "one.txt", EntryKind.File, 8);
+                Check("recent list deduplicates and keeps newest first", config.Recent.Count == 2 && config.Recent[0].Name == "one.txt");
+                string error;
+                Check("recent history saves", config.TrySave(out error));
+
+                Config loaded = Config.Load();
+                Check("recent history survives reload", loaded.Recent.Count == 2 && loaded.Recent[0].Name == "one.txt");
+                int removed = loaded.ClearRecent();
+                Check("clear removes every recent entry", removed == 2 && loaded.Recent.Count == 0);
+                Check("cleared history saves", loaded.TrySave(out error));
+
+                Config cleared = Config.Load();
+                Check("cleared history stays empty after reload", cleared.Recent.Count == 0);
+                cleared.AddRecent(@"C:\demo\three.txt", "three.txt", EntryKind.File, 8);
+                Check("new launches are recorded after clearing", cleared.Recent.Count == 1 && cleared.Recent[0].Name == "three.txt");
+            }
+            catch (Exception ex)
+            {
+                Check("search history test exception: " + ex.Message, false);
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("QUICKFIND_DATA_DIR", previousDir);
+                try
+                {
+                    if (Directory.Exists(root))
+                    {
+                        Directory.Delete(root, true);
+                    }
+                }
+                catch (Exception)
+                {
+                }
             }
         }
 

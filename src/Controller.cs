@@ -426,6 +426,29 @@ namespace QuickFind
             return result;
         }
 
+        public int RecentCount
+        {
+            get { return Config.Recent == null ? 0 : Config.Recent.Count; }
+        }
+
+        public bool ClearSearchHistory(out string error)
+        {
+            error = null;
+            List<RecentItem> previous = Config.Recent;
+            Config.Recent = new List<RecentItem>();
+            if (!Config.TrySave(out error))
+            {
+                Config.Recent = previous;
+                return false;
+            }
+            Log.Write("已清除搜索历史");
+            if (Launcher != null)
+            {
+                Launcher.RefreshAfterIndexChange();
+            }
+            return true;
+        }
+
         private Entry ResolveRecent(RecentItem item)
         {
             EntryKind kind = EntryKind.File;
