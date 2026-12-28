@@ -4,6 +4,8 @@
 
 ![QuickFind 预览](docs/preview.png)
 
+> **原生 Rust 移植版**：位于 [`rust/`](rust/README.md)，使用 Rust + egui/eframe + Win32，保留搜索、计算器、全局热键、托盘、设置和“清除搜索历史”，并提供可插拔的 `QueryProvider` 扩展架构（便于后续接入翻译等功能）。本页仍介绍 .NET/WPF 版。
+
 ## 功能
 
 - **全局热键**：`Alt + Space` 随时呼出 / 隐藏；自动定位到鼠标所在的显示器中央。
@@ -97,6 +99,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 - **开机自启动**：启用 / 关闭当前用户登录时自动运行。
 - **呼出快捷键**：`Alt + Space`、`Ctrl + Alt + Space`、`Ctrl + Shift + Space` 三选一；如果被其他程序占用，会提示并保留原快捷键。
+- **搜索历史**：显示已保存的最近使用记录数量，可一键清除全部搜索历史；只清空“最近使用”，不会删除应用、文件或搜索范围。
 - **文件搜索范围**：添加 / 移除任意文件夹，或恢复默认目录。
 - **索引**：查看索引状态、立即重建。
 
@@ -172,4 +175,3 @@ QuickFind/
 ## 许可证
 
 [MIT](LICENSE)
-
